@@ -74,6 +74,7 @@ main{max-width:1200px;margin:0 auto;padding:14px 12px 120px}
 .pin.flag{background:#B42318}
 .pin.skip{background:#7d8885}
 .pin.cut{background:#3E5359}
+.pin.part{background:#A9780A}
 .pin::after{content:"";position:absolute;inset:-8px}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin-top:8px}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:5px}
@@ -85,7 +86,7 @@ main{max-width:1200px;margin:0 auto;padding:14px 12px 120px}
 .row{display:grid;grid-template-columns:62px 1fr auto;gap:12px;align-items:center;width:100%;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;padding:10px 12px}
 .row:first-child{border-top:0}
 .chip{display:inline-flex;align-items:center;justify-content:center;min-width:52px;height:32px;border-radius:8px;background:var(--tag);color:#fff;font-family:var(--font-c);font-weight:700;font-size:18px}
-.chip.done{background:#2F7D4E}.chip.flag{background:#B42318}.chip.skip{background:#7d8885}.chip.cut{background:#3E5359}
+.chip.part{background:#A9780A}.chip.done{background:#2F7D4E}.chip.flag{background:#B42318}.chip.skip{background:#7d8885}.chip.cut{background:#3E5359}
 .row .t{font-weight:600}
 .row .s{font-size:13px;color:var(--muted)}
 .row .st{font-size:13px;color:var(--muted);text-align:right}
@@ -159,6 +160,15 @@ h3{font-size:16px;margin:0 0 4px}
 .sillrow input{width:24px;height:24px;accent-color:var(--steel);flex:0 0 auto}
 .sillrow small{color:var(--muted);font-size:13px}
 .sillrow[hidden]{display:none}
+.ptab{border:1px solid var(--line);border-radius:10px;padding:2px 12px;background:var(--panel2);margin:0 0 12px}
+.prow{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)}
+.prow:first-child{border-top:0}
+.prow b{font-size:15px;min-width:76px}
+.seg.sm{margin:0;gap:4px}
+.seg.sm button{min-height:40px;padding:8px 10px;font-size:14px}
+.seg.sm button[data-v="later"][aria-pressed="true"]{background:#A9780A;border-color:#A9780A;color:#fff}
+.seg.sm button[data-v="done"][aria-pressed="true"]{background:var(--ok);border-color:var(--ok);color:#fff}
+.parts tr.ex td{color:var(--muted);font-style:italic}
 .front{margin:12px 0 0;background:var(--panel2);border-radius:10px;padding:8px}
 .front svg{display:block;width:100%;height:auto;max-height:340px}
 .parts td{padding:6px 4px;border-bottom:1px solid var(--line);white-space:normal}
@@ -211,6 +221,7 @@ summary{font-weight:600;padding:8px 0;cursor:pointer}
     <div class="legend">
       <span><i style="background:#E8590C"></i>Needs measuring</span>
       <span><i style="background:#2F7D4E"></i>Measured</span>
+      <span><i style="background:#A9780A"></i>Partial, parts to measure later</span>
       <span><i style="background:#B42318"></i>Re-check</span>
       <span><i style="background:#3E5359"></i>Cut / installed</span>
       <span><i style="background:#7d8885"></i>No surround</span>
@@ -225,7 +236,7 @@ summary{font-weight:600;padding:8px 0;cursor:pointer}
   <section class="view" id="v-cut" hidden>
     <div class="panel">
       <h2>Cut list</h2>
-      <p class="hint" id="cutnote" style="margin:0 0 12px">Includes every opening with all four dimensions entered, except those marked No surround.</p>
+      <p class="hint" id="cutnote" style="margin:0 0 12px">Includes every opening with its sizes entered, except those marked No surround. Parts set to Measure later or Done &amp; installed are left out, so nothing gets made twice.</p>
       <div class="totals" id="totals"></div>
       <div class="actions">
         <button class="btn go" id="dlzip">Download DXF files (.zip)</button>
@@ -287,6 +298,8 @@ summary{font-weight:600;padding:8px 0;cursor:pointer}
     <p class="hint" id="nosill" hidden style="margin:0 0 10px">Sliders and doors get two sides and a head, no sill.</p>
     <label class="sillrow"><input type="checkbox" id="f_sloped"><span><b>Sloped window</b><br><small>Top slopes. Enter the height at the left and right sides.</small></span></label>
     <label class="sillrow"><input type="checkbox" id="f_dv"><span><b>Depth into opening varies</b><br><small>Enter it at each corner: top left, top right, bottom left, bottom right.</small></span></label>
+    <div class="flab">Parts for this opening</div>
+    <div class="ptab" id="ptab"></div>
     <div class="flab">Trim size (inches, fractions OK: 72 3/8)<span id="lrhint" hidden>. Left and right as seen from outside.</span></div>
     <div class="fields">
       <div class="field" data-f="w"><label for="f_w">Inside width</label><input id="f_w" autocomplete="off"><div class="out"></div></div>
@@ -401,7 +414,20 @@ function fmtFt(x){
 /* ---------- geometry ---------- */
 const pos=v=>typeof v==="number"&&v>0;
 const DK=["dTL","dTR","dBL","dBR"], FK=["fH","fL","fR","fS"];
-function complete(r){ return !!r && pos(r.w)&&pos(r.dout)&&(r.dv?DK.every(k=>pos(r[k])):pos(r.din))&&(r.sloped?pos(r.hl)&&pos(r.hr):pos(r.h)); }
+// per-part status: make (default), later (measure later), done (made & installed)
+const GNAME={head:"Head",sill:"Sill",left:"Left side",right:"Right side"};
+function gstate(r,g){ return (r&&r.pt&&r.pt[g])||"make"; }
+function groups(r,o){ const sill=o?hasSill(r,o):!!(r&&r.sill); return sill?["head","sill","left","right"]:["head","left","right"]; }
+function makeGroups(r,o){ return groups(r,o).filter(g=>gstate(r,g)==="make"); }
+function excluded(r,o){ return groups(r,o).filter(g=>gstate(r,g)!=="make").map(g=>({g,st:gstate(r,g)})); }
+function exclText(r,o){ return excluded(r,o).map(x=>`${GNAME[x.g]} (${x.st==="done"?"already made":"measure later"})`).join(", "); }
+function inclText(r,o){ let m=makeGroups(r,o).map(g=>GNAME[g]); if(m.includes("Left side")&&m.includes("Right side")) m=m.filter(x=>!x.endsWith("side")).concat("Both sides"); return m.join(", "); }
+function complete(r,o){
+  if(!r) return false;
+  const mg=makeGroups(r,o), needW=mg.includes("head")||mg.includes("sill")||!!r.sloped;
+  return pos(r.dout)&&(r.dv?DK.every(k=>pos(r[k])):pos(r.din))&&(r.sloped?pos(r.hl)&&pos(r.hr):pos(r.h))&&(!needW||pos(r.w));
+}
+function buildParts(r,o){ const p=partsFor(r,o); return p?p.filter(x=>gstate(r,x.grp)==="make"):null; }
 // depth into the opening at each corner (as seen from outside)
 function depths(r){ return r.dv?{TL:r.dTL,TR:r.dTR,BL:r.dBL,BR:r.dBR}:{TL:r.din,TR:r.din,BL:r.din,BR:r.din}; }
 function depthList(r){ return r?(r.dv?DK.map(k=>r[k]):[r.din]).filter(pos):[]; }
@@ -414,11 +440,12 @@ function minFlange(){ return Math.ceil((Math.max(S.e1+S.hd/2, S.bh?S.be+S.bd/2:0
 function wTxt(p){ return p.W0!=null&&Math.abs(p.W0-p.W1)>1e-6?`${fmtIn(p.W0)} to ${fmtIn(p.W1)}`:fmtIn(p.W); }
 function heights(r){ return r.sloped?[r.hl,r.hr]:[r.h,r.h]; }
 function statusOf(id){
-  const r=DATA[id];
+  const r=DATA[id], o=byId[id];
   if(r&&r.status==="skip") return "skip";
   if(r&&(r.status==="cut"||r.status==="installed")) return "cut";
   if(r&&r.status==="recheck") return "flag";
-  if(complete(r)) return "done";
+  if(r&&r.pt){ const gs=groups(r,o); if(gs.every(g=>gstate(r,g)==="done")) return "cut"; if(gs.some(g=>gstate(r,g)==="later")) return complete(r,o)?"part":""; }
+  if(complete(r,o)) return "done";
   return "";
 }
 // row at distance e from the outer edge runs from x=a(e) to x=b(e) along the part
@@ -468,7 +495,7 @@ const NO_SILL_OPS=["Sliding","Multislide","Pivot","Hinged","Garage Overhead"];
 function sillAllowed(o){ return o && !NO_SILL_OPS.includes(o.op); }
 function hasSill(r,o){ return !!(r && r.sill && sillAllowed(o)); }
 function partsFor(r,o){
-  if(!complete(r)) return null;
+  if(!complete(r,o)) return null;
   const t=S.t, sill=hasSill(r,o), D=depths(r), dout=r.dout;
   const fH=flW(r,"H"), fL=flW(r,"L"), fR=flW(r,"R"), fS=flW(r,"S");
   const [hl,hr]=heights(r);
@@ -482,37 +509,37 @@ function partsFor(r,o){
   const p=[];
   const hW0=D.TL+dout, hW1=D.TR+dout;
   if(r.sloped&&tan!==0){
-    p.push(plate({key:"HEAD-PLATE", name:"Head plate", L:across/cos, W0:hW0, W1:hW1, scr:dout, ends:LR, note:`Sloped ${ang}°, ends cut plumb, sits on both side plates.`+taper(hW0,hW1,LR)}));
+    p.push(plate({grp:"head", key:"HEAD-PLATE", name:"Head plate", L:across/cos, W0:hW0, W1:hW1, scr:dout, ends:LR, note:`Sloped ${ang}°, ends cut plumb, sits on both side plates.`+taper(hW0,hW1,LR)}));
     const L=flAcross/cos, sh=fH*Math.abs(tan);
-    p.push({key:"HEAD-FLANGE",name:"Head flange",mat:"10 ga", qty:1, L:L, Lo:L, s:sh, W:fH, kind:"flange", shape:"para", note:`Parallelogram, both long edges ${fmtIn(L)}, ends cut plumb (${ang}° off square).`+narrow(fH)});
+    p.push({grp:"head", key:"HEAD-FLANGE",name:"Head flange",mat:"10 ga", qty:1, L:L, Lo:L, s:sh, W:fH, kind:"flange", shape:"para", note:`Parallelogram, both long edges ${fmtIn(L)}, ends cut plumb (${ang}° off square).`+narrow(fH)});
   } else {
-    p.push(plate({key:"HEAD-PLATE", name:"Head plate", L:across, W0:hW0, W1:hW1, scr:dout, ends:LR, note:"Sits on top of both side plates."+taper(hW0,hW1,LR)}));
-    p.push({key:"HEAD-FLANGE",name:"Head flange",mat:"10 ga", qty:1, L:flAcross, W:fH, kind:"flange", shape:"rect", note:`${ext(fL,fR)}, square cut.`+narrow(fH)});
+    p.push(plate({grp:"head", key:"HEAD-PLATE", name:"Head plate", L:across, W0:hW0, W1:hW1, scr:dout, ends:LR, note:"Sits on top of both side plates."+taper(hW0,hW1,LR)}));
+    p.push({grp:"head", key:"HEAD-FLANGE",name:"Head flange",mat:"10 ga", qty:1, L:flAcross, W:fH, kind:"flange", shape:"rect", note:`${ext(fL,fR)}, square cut.`+narrow(fH)});
   }
   if(sill){
     const a=D.BL+dout+S.sx, b=D.BR+dout+S.sx;
-    p.push(plate({key:"SILL-PLATE", name:"Sill plate", L:across, W0:a, W1:b, scr:dout+S.sx, ends:LR, note:`Stands ${fmtIn(S.sx)} farther off the sheathing than head and sides.`+taper(a,b,LR)}));
-    p.push({key:"SILL-FLANGE",name:"Sill flange",mat:"10 ga", qty:1, L:flAcross, W:fS, kind:"flange", shape:"rect", note:`${ext(fL,fR)}, square cut.`+narrow(fS)});
+    p.push(plate({grp:"sill", key:"SILL-PLATE", name:"Sill plate", L:across, W0:a, W1:b, scr:dout+S.sx, ends:LR, note:`Stands ${fmtIn(S.sx)} farther off the sheathing than head and sides.`+taper(a,b,LR)}));
+    p.push({grp:"sill", key:"SILL-FLANGE",name:"Sill flange",mat:"10 ga", qty:1, L:flAcross, W:fS, kind:"flange", shape:"rect", note:`${ext(fL,fR)}, square cut.`+narrow(fS)});
   }
   const under=sill?"Fits between head and sill plates":"Fits under the head plate";
   const sideW={LEFT:[D.BL+dout,D.TL+dout,fL],RIGHT:[D.BR+dout,D.TR+dout,fR]};
-  const same = !r.sloped||tan===0 ? (sideW.LEFT[0]===sideW.RIGHT[0]&&sideW.LEFT[1]===sideW.RIGHT[1]&&fL===fR) : false;
+  const same = !r.sloped||tan===0 ? (sideW.LEFT[0]===sideW.RIGHT[0]&&sideW.LEFT[1]===sideW.RIGHT[1]&&fL===fR&&gstate(r,"left")===gstate(r,"right")) : false;
   if(r.sloped&&tan!==0){
     for(const [nm,dir,hh] of [["LEFT",-1,hl],["RIGHT",1,hr]]){
       const d=dir*tan, [w0,w1,f]=sideW[nm];
       const plOut=hh+t*d, flIn=plOut, flOut=hh+(t+f)*d, Nm=nm==="LEFT"?"Left":"Right";
-      p.push(plate({key:nm+"-PLATE", name:Nm+" side plate", L:Math.max(hh,plOut), short:Math.min(hh,plOut), W0:w0, W1:w1, scr:dout, ends:BT, grind:`Grind/miter top to ${ang}° across the ¼" thickness: ${fmtIn(hh)} on the opening face, ${fmtIn(plOut)} on the flange face`, note:`${under}. Cut square at ${fmtIn(Math.max(hh,plOut))}, then grind top to ${ang}° to sit tight under the sloped head: ${fmtIn(hh)} on the opening face, ${fmtIn(plOut)} on the flange face.`+taper(w0,w1,BT)}));
-      p.push({key:nm+"-FLANGE", name:Nm+" side flange", mat:"10 ga", qty:1, L:Math.max(flIn,flOut), Lo:flOut, Li:flIn, W:f, kind:"flange", shape:"trap", note:`Top cut ${ang}°: ${fmtIn(flIn)} at plate, ${fmtIn(flOut)} at outer edge.`+narrow(f)});
+      p.push(plate({grp:nm.toLowerCase(), key:nm+"-PLATE", name:Nm+" side plate", L:Math.max(hh,plOut), short:Math.min(hh,plOut), W0:w0, W1:w1, scr:dout, ends:BT, grind:`Grind/miter top to ${ang}° across the ¼" thickness: ${fmtIn(hh)} on the opening face, ${fmtIn(plOut)} on the flange face`, note:`${under}. Cut square at ${fmtIn(Math.max(hh,plOut))}, then grind top to ${ang}° to sit tight under the sloped head: ${fmtIn(hh)} on the opening face, ${fmtIn(plOut)} on the flange face.`+taper(w0,w1,BT)}));
+      p.push({grp:nm.toLowerCase(), key:nm+"-FLANGE", name:Nm+" side flange", mat:"10 ga", qty:1, L:Math.max(flIn,flOut), Lo:flOut, Li:flIn, W:f, kind:"flange", shape:"trap", note:`Top cut ${ang}°: ${fmtIn(flIn)} at plate, ${fmtIn(flOut)} at outer edge.`+narrow(f)});
     }
   } else if(same){
     const [w0,w1,f]=sideW.LEFT;
-    p.push(plate({key:"SIDE-PLATE", name:"Side plate", qty:2, L:hl, W0:w0, W1:w1, scr:dout, ends:BT, note:under+"."+taper(w0,w1,BT)}));
-    p.push({key:"SIDE-FLANGE",name:"Side flange",mat:"10 ga", qty:2, L:hl, W:f, kind:"flange", shape:"rect", note:"Same length as the side plate, square cut."+narrow(f)});
+    p.push(plate({grp:"left", key:"SIDE-PLATE", name:"Side plate", qty:2, L:hl, W0:w0, W1:w1, scr:dout, ends:BT, note:under+"."+taper(w0,w1,BT)}));
+    p.push({grp:"left", key:"SIDE-FLANGE",name:"Side flange",mat:"10 ga", qty:2, L:hl, W:f, kind:"flange", shape:"rect", note:"Same length as the side plate, square cut."+narrow(f)});
   } else {
     for(const nm of ["LEFT","RIGHT"]){
       const [w0,w1,f]=sideW[nm], Nm=nm==="LEFT"?"Left":"Right";
-      p.push(plate({key:nm+"-PLATE", name:Nm+" side plate", L:hl, W0:w0, W1:w1, scr:dout, ends:BT, note:under+"."+taper(w0,w1,BT)}));
-      p.push({key:nm+"-FLANGE", name:Nm+" side flange", mat:"10 ga", qty:1, L:hl, W:f, kind:"flange", shape:"rect", note:"Same length as the side plate, square cut."+narrow(f)});
+      p.push(plate({grp:nm.toLowerCase(), key:nm+"-PLATE", name:Nm+" side plate", L:hl, W0:w0, W1:w1, scr:dout, ends:BT, note:under+"."+taper(w0,w1,BT)}));
+      p.push({grp:nm.toLowerCase(), key:nm+"-FLANGE", name:Nm+" side flange", mat:"10 ga", qty:1, L:hl, W:f, kind:"flange", shape:"rect", note:"Same length as the side plate, square cut."+narrow(f)});
     }
   }
   return p;
@@ -556,31 +583,33 @@ function frontSketch(r,o){
   const ow=IW+2*PL+2*FL, x0=40, top=18+FL+PL+Math.max(0,0), by=top+IH;
   const xi0=x0+FL+PL, k=(IHr-IHl)/IW, tY=x=>by-IHl-(x-xi0)*k;
   const VW=x0+ow+300, VH=by+(sill?PL+FL:0)+30;
-  const P=(pts,fill,op)=>`<polygon points="${pts.map(p=>p.join(",")).join(" ")}" fill="${fill}" fill-opacity="${op}" stroke="var(--ink)" stroke-width="1"/>`;
+  const P=(pts,fill,op,g)=> g&&gstate(r,g)!=="make" ? `<polygon points="${pts.map(p=>p.join(",")).join(" ")}" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="5 4"/>` : `<polygon points="${pts.map(p=>p.join(",")).join(" ")}" fill="${fill}" fill-opacity="${op}" stroke="var(--ink)" stroke-width="1"/>`;
+  const tag=g=>gstate(r,g)==="later"?" (measure later)":gstate(r,g)==="done"?" (done)":"";
   const L=x0, R=x0+ow, pl=x0+FL, pr=R-FL;
   let g="";
-  g+=P([[pl,tY(pl)],[pr,tY(pr)],[pr,tY(pr)-PL],[pl,tY(pl)-PL]],"var(--tag)",1);           // head plate
-  g+=P([[L,tY(L)-PL],[R,tY(R)-PL],[R,tY(R)-PL-FL],[L,tY(L)-PL-FL]],"var(--steel)",.45);    // head flange
-  g+=P([[L,by],[pl,by],[pl,tY(pl)],[L,tY(L)]],"var(--steel)",.2);                          // left flange
-  g+=P([[pl,by],[pl+PL,by],[pl+PL,tY(pl+PL)],[pl,tY(pl)]],"var(--tag)",.75);              // left plate
-  g+=P([[pr,by],[R,by],[R,tY(R)],[pr,tY(pr)]],"var(--steel)",.2);                          // right flange
-  g+=P([[pr-PL,by],[pr,by],[pr,tY(pr)],[pr-PL,tY(pr-PL)]],"var(--tag)",.75);              // right plate
-  if(sill) g+=P([[pl,by],[pr,by],[pr,by+PL],[pl,by+PL]],"var(--tag)",1)+P([[L,by+PL],[R,by+PL],[R,by+PL+FL],[L,by+PL+FL]],"var(--steel)",.45);
+  g+=P([[pl,tY(pl)],[pr,tY(pr)],[pr,tY(pr)-PL],[pl,tY(pl)-PL]],"var(--tag)",1,"head");           // head plate
+  g+=P([[L,tY(L)-PL],[R,tY(R)-PL],[R,tY(R)-PL-FL],[L,tY(L)-PL-FL]],"var(--steel)",.45,"head");    // head flange
+  g+=P([[L,by],[pl,by],[pl,tY(pl)],[L,tY(L)]],"var(--steel)",.2,"left");                          // left flange
+  g+=P([[pl,by],[pl+PL,by],[pl+PL,tY(pl+PL)],[pl,tY(pl)]],"var(--tag)",.75,"left");              // left plate
+  g+=P([[pr,by],[R,by],[R,tY(R)],[pr,tY(pr)]],"var(--steel)",.2,"right");                          // right flange
+  g+=P([[pr-PL,by],[pr,by],[pr,tY(pr)],[pr-PL,tY(pr-PL)]],"var(--tag)",.75,"right");              // right plate
+  if(sill) g+=P([[pl,by],[pr,by],[pr,by+PL],[pl,by+PL]],"var(--tag)",1,"sill")+P([[L,by+PL],[R,by+PL],[R,by+PL+FL],[L,by+PL+FL]],"var(--steel)",.45,"sill");
   else g+=`<line x1="${pl}" x2="${pr}" y1="${by}" y2="${by}" stroke="var(--muted)" stroke-dasharray="5 4"/>`;
   const T=(x,y,t,w=600,c="var(--ink)",an="start")=>`<text x="${x}" y="${y}" font-size="14" font-weight="${w}" fill="${c}" text-anchor="${an}">${t}</text>`;
   const lx=R+18, ld=y=>`<line x1="${R+2}" x2="${lx-4}" y1="${y}" y2="${y}" stroke="var(--muted)"/>`;
   const hy=tY(R)-PL-FL/2;
-  g+=ld(hy)+T(lx,hy+5,sl?"1. Head, sloped, goes up first":"1. Head, full width, goes up first");
+  g+=ld(hy)+T(lx,hy+5,(sl?"1. Head, sloped, goes up first":"1. Head, full width, goes up first")+tag("head"));
   const sy=(by+tY(R))/2;
-  g+=ld(sy)+T(lx,sy-4,"2. Sides, butt under the head")+T(lx,sy+14,sill?"and sit on the sill":"and run to bottom of opening",400,"var(--muted)");
-  if(sill) g+=ld(by+PL+FL/2)+T(lx,by+PL+FL/2+5,"1. Sill, full width, goes up first"); else g+=T(lx,by+5,"No sill",400,"var(--muted)");
+  const st=gstate(r,"left")===gstate(r,"right")?tag("left"):` (L${tag("left")||" make"}, R${tag("right")||" make"})`;
+  g+=ld(sy)+T(lx,sy-4,"2. Sides, butt under the head"+st)+T(lx,sy+14,sill?"and sit on the sill":"and run to bottom of opening",400,"var(--muted)");
+  if(sill) g+=ld(by+PL+FL/2)+T(lx,by+PL+FL/2+5,"1. Sill, full width, goes up first"+tag("sill")); else g+=T(lx,by+5,"No sill",400,"var(--muted)");
   const cx=x0+ow/2, cy=(by+Math.min(tY(pl),tY(pr)))/2+20;
   g+=T(cx,cy-8,ok?fmtIn(r.w)+" wide":"width",600,"var(--ink)","middle");
   if(sl){ g+=T(pl+PL+6,by-10,ok?fmtIn(hl):"left",600,"var(--ink)")+T(pr-PL-6,by-10,ok?fmtIn(hr):"right",600,"var(--ink)","end")+T(cx,cy+10,"left / right heights",400,"var(--muted)","middle"); }
   else g+=T(cx,cy+10,ok?fmtIn(hl)+" high":"height",600,"var(--ink)","middle");
   if(r&&r.dv){ const D=depths(r), c=(x,y,v,an)=>pos(v)?`<text x="${x}" y="${y}" font-size="13" font-weight="700" fill="var(--tag)" text-anchor="${an}">${fmtIn(v)}</text>`:"";
     const bY=by-(sl?30:10); g+=c(pl+PL+6,tY(pl+PL)+18,D.TL,"start")+c(pr-PL-6,tY(pr-PL)+18,D.TR,"end")+c(pl+PL+6,bY,D.BL,"start")+c(pr-PL-6,bY,D.BR,"end"); }
-  const extra=(r&&r.dv?" Orange numbers: depth into the opening at each corner.":"")+(r&&r.fv?` Flanges: ${flangeText(r,o)}.`:"");
+  const extra=(r&&excluded(r,o).length?" Dashed = not in this build.":"")+(r&&r.dv?" Orange numbers: depth into the opening at each corner.":"")+(r&&r.fv?` Flanges: ${flangeText(r,o)}.`:"");
   return `<svg viewBox="0 0 ${VW} ${VH}" role="img" aria-label="Front view, not to scale">${g}</svg><div class="hint" style="margin:2px 6px 4px">Front view from outside, not to scale. Orange = ¼" plate, grey = flange.${extra}</div>`;
 }
 
@@ -639,13 +668,13 @@ function renderList(){
   OPS.filter(o=>!q||o.id.includes(q)).forEach(o=>groups[o.level].push(o));
   $("#list").innerHTML=Object.entries(groups).filter(([,a])=>a.length).map(([lvl,a])=>`<div class="lvl">${lvl} level</div><div class="rows">`+
     a.map(o=>{const r=DATA[o.id], st=statusOf(o.id);
-      const dims=complete(r)?`${fmtIn(r.w)} × ${r.sloped?fmtIn(r.hl)+" to "+fmtIn(r.hr)+" sloped":fmtIn(r.h)}, ${r.dv?"depth varies":fmtIn(r.din)+" in"} / ${fmtIn(r.dout)} out${r.fv?", narrow flange":""}${r.siding?", "+r.siding:""}${hasSill(r,o)?", sill":""}`:"Not measured";
-      const sl={"":"",done:"Measured",flag:"Re-check",cut:r&&r.status==="installed"?"Installed":"Cut",skip:"No surround"}[st];
+      const dims=complete(r,o)?`${fmtIn(r.w)} × ${r.sloped?fmtIn(r.hl)+" to "+fmtIn(r.hr)+" sloped":fmtIn(r.h)}, ${r.dv?"depth varies":fmtIn(r.din)+" in"} / ${fmtIn(r.dout)} out${r.fv?", narrow flange":""}${r.siding?", "+r.siding:""}${hasSill(r,o)?", sill":""}${r.pt?". Not in build: "+exclText(r,o):""}`:"Not measured";
+      const sl={"":"",part:"Partial",done:"Measured",flag:"Re-check",cut:r&&r.status==="installed"?"Installed":"Cut",skip:"No surround"}[st];
       return `<button class="row" data-id="${o.id}"><span class="chip ${st}">${o.id}</span><span><span class="t">${o.op}, ${o.size}</span><br><span class="s">${o.elev==="Not tagged"?"Not tagged on elevations":"Elevation "+o.elev.replace("Elev ","")}. ${dims}</span></span><span class="st">${sl}</span></button>`;}).join("")+`</div>`).join("") || `<p class="hint">No opening matches “${q.replace(/[<>&]/g,"")}”.</p>`;
 }
 function cutRows(){
   const rows=[];
-  OPS.forEach(o=>{const r=DATA[o.id]; if(!complete(r)||r.status==="skip") return; partsFor(r,o).forEach(p=>rows.push({o,r,p}));});
+  OPS.forEach(o=>{const r=DATA[o.id]; if(!complete(r,o)||r.status==="skip") return; buildParts(r,o).forEach(p=>rows.push({o,r,p}));});
   return rows;
 }
 function renderCut(){
@@ -696,7 +725,7 @@ function openSheet(id){
   segSet("#sid",draft.siding); segSet("#stat",draft.status);
   $("#f_sloped").checked=!!draft.sloped; showSlope();
   $("#f_dv").checked=!!draft.dv; showDepth();
-  $("#f_fv").checked=!!draft.fv; showFlange();
+  $("#f_fv").checked=!!draft.fv; showFlange(); renderPtab();
   const canSill=sillAllowed(o); $("#sillrow").hidden=!canSill; $("#nosill").hidden=canSill; $("#f_sill").checked=!!draft.sill&&canSill;
   const who=DATA[id]&&DATA[id].by; $("#sh-who").textContent="";
   if(DATA[id]&&DATA[id].at){ const when=new Date(DATA[id].at).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
@@ -704,11 +733,18 @@ function openSheet(id){
   $("#scrim").hidden=false; $("#sheet").hidden=false;
   setActive(null); updateLive();
   $("#sh-body").scrollTop=0;
-  if(!complete(draft)) setActive("w");
+  if(!complete(draft,o)) setActive("w");
 }
 function closeSheet(){ $("#scrim").hidden=true; $("#sheet").hidden=true; $("#keypad").hidden=true; cur=null; activeField=null; }
 function segSet(sel,v){ $$(sel+" button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.v===v)); }
-$("#f_sill").addEventListener("change",e=>{ draft.sill=e.target.checked; showFlange(); updateLive(); });
+$("#f_sill").addEventListener("change",e=>{ draft.sill=e.target.checked; showFlange(); renderPtab(); updateLive(); });
+function renderPtab(){
+  const o=byId[cur], gs=groups(draft,o);
+  $("#ptab").innerHTML=gs.map(g=>`<div class="prow"><b>${GNAME[g]}</b><div class="seg sm" data-g="${g}" role="group" aria-label="${GNAME[g]}">`+
+    [["make","Make now"],["later","Measure later"],["done","Done &amp; installed"]].map(([v,l])=>`<button type="button" data-v="${v}" aria-pressed="${gstate(draft,g)===v}">${l}</button>`).join("")+`</div></div>`).join("");
+}
+$("#ptab").addEventListener("click",e=>{ const b=e.target.closest("button"), sg=e.target.closest(".seg"); if(!b||!sg) return;
+  draft.pt={...(draft.pt||{}),[sg.dataset.g]:b.dataset.v}; renderPtab(); updateLive(); });
 function showDepth(){ const v=!!draft.dv; $('.field[data-f="din"]').hidden=v; DK.forEach(k=>$(`.field[data-f="${k}"]`).hidden=!v); $("#lrhint").hidden=!(draft.sloped||draft.dv||draft.fv); }
 $("#f_dv").addEventListener("change",e=>{ draft.dv=e.target.checked;
   if(draft.dv&&$("#f_din").value&&DK.every(k=>!$("#f_"+k).value)) DK.forEach(k=>$("#f_"+k).value=$("#f_din").value);
@@ -763,13 +799,14 @@ function readDraft(){
 function updateLive(){
   readDraft();
   $("#sketch").innerHTML=sketch(draft);
-  const o=byId[cur], p=partsFor(draft,o);
+  const o=byId[cur], p=buildParts(draft,o), ex=excluded(draft,o);
   $("#front").innerHTML=frontSketch(draft,o);
   renderShopPreview(o);
   let extra="";
   if(draft.d1&&draft.d2){ const d=Math.abs(draft.d1-draft.d2); extra=`<tr><td colspan="3" style="color:${d>0.25?'var(--warn)':'var(--ok)'}"><b>Diagonals ${d>0.25?"off by":"within"} ${fmtIn(d)}</b>${d>0.25?" (over 1/4\"), check square":""}</td></tr>`; }
-  $("#parts").innerHTML = p ? `<tr><td><b>Part</b></td><td><b>Qty</b></td><td><b>Size</b></td></tr>`+p.map(x=>`<tr><td>${x.name}<br><small>${x.note}</small></td><td>${x.qty}</td><td>${fmtIn(x.L)}${(x.short??(x.shape==="trap"?Math.min(x.Lo,x.Li):null))!=null?` long, ${fmtIn(x.short??Math.min(x.Lo,x.Li))} short`:""} × ${wTxt(x)}</td></tr>`).join("")+extra
-    : `<tr><td class="hint">Enter all four sizes to see the parts.</td></tr>`+extra;
+  const exRows=ex.map(x=>`<tr class="ex"><td colspan="3">${GNAME[x.g]}: not in this build, ${x.st==="done"?"already made &amp; installed":"measure later"}</td></tr>`).join("");
+  $("#parts").innerHTML = p&&!p.length ? `<tr><td class="hint">Every part is set to Measure later or Done &amp; installed, so there's nothing to make.</td></tr>`+exRows : p ? `<tr><td><b>Part</b></td><td><b>Qty</b></td><td><b>Size</b></td></tr>`+p.map(x=>`<tr><td>${x.name}<br><small>${x.note}</small></td><td>${x.qty}</td><td>${fmtIn(x.L)}${(x.short??(x.shape==="trap"?Math.min(x.Lo,x.Li):null))!=null?` long, ${fmtIn(x.short??Math.min(x.Lo,x.Li))} short`:""} × ${wTxt(x)}</td></tr>`).join("")+exRows+extra
+    : `<tr><td class="hint">Enter the sizes to see the parts.</td></tr>`+exRows+extra;
 }
 $("#f_notes").addEventListener("focus",()=>{ $("#keypad").hidden=true; activeField=null; $$(".field").forEach(x=>x.classList.remove("on")); });
 $("#sh-close").onclick=closeSheet; $("#sh-cancel").onclick=closeSheet; $("#scrim").onclick=closeSheet;
@@ -784,6 +821,7 @@ $("#sh-save").onclick=async()=>{
   if(rec.dv){ rec.dv=true; delete rec.din; } else { delete rec.dv; DK.forEach(k=>delete rec[k]); }
   if(!hasSill(rec,byId[id])) delete rec.fS;
   if(rec.fv&&FK.some(k=>pos(rec[k]))) rec.fv=true; else { delete rec.fv; FK.forEach(k=>delete rec[k]); }
+  if(rec.pt){ const pt={}; groups(rec,byId[id]).forEach(g=>{ const v=rec.pt[g]; if(v==="later"||v==="done") pt[g]=v; }); if(Object.keys(pt).length) rec.pt=pt; else delete rec.pt; }
   closeSheet();
   await saveRec(id,rec);
 };
@@ -976,7 +1014,7 @@ function drawShop(doc,list){
     const lx=align==="center"?(x1+x2)/2:align==="right"?x2:x1; T(lx,y-0.04,label,size,"bold",align);};
   const date=new Date().toLocaleDateString();
   const PER_FIRST=6, PER_NEXT=7;
-  const plan=list.map(({o,r})=>{ const parts=partsFor(r,o); const chunks=[parts.slice(0,PER_FIRST)]; for(let i=PER_FIRST;i<parts.length;i+=PER_NEXT) chunks.push(parts.slice(i,i+PER_NEXT)); return {o,r,parts,chunks}; });
+  const plan=list.map(({o,r})=>{ const parts=buildParts(r,o)||[]; const chunks=[parts.slice(0,PER_FIRST)]; for(let i=PER_FIRST;i<parts.length;i+=PER_NEXT) chunks.push(parts.slice(i,i+PER_NEXT)); return {o,r,parts,chunks}; }).filter(x=>x.parts.length);
   const total=plan.reduce((n,x)=>n+x.chunks.length,0); let sheet=0;
   const header=(o,r,cont)=>{
     const sill=hasSill(r,o), sl=!!r.sloped, [hl,hr]=heights(r);
@@ -985,9 +1023,13 @@ function drawShop(doc,list){
     T(2.55,0.6,"1663 Wooded Acres Dr  |  Steel window trim shop drawing"+(cont?"  (continued)":""),11,"bold","left",[255,255,255]);
     T(2.55,0.82,`${o.op}, ${o.level} level, ${o.elev==="Not tagged"?"not tagged on elevations":"Elevation "+o.elev.replace("Elev ","")}.  Siding: ${r.siding||"not set"}.  Sill: ${sill?"yes":"no"}.  Sloped: ${sl?"yes":"no"}.`,8.5,"normal","left",[255,255,255]);
     T(10.5,0.6,"Costa Fab",10,"bold","right",[255,255,255]); T(10.5,0.82,`Sheet ${sheet} of ${total}   ${date}`,8,"normal","right",[255,255,255]);
-    const l1=`Inside ${fmtIn(r.w)} wide x ${sl?fmtIn(hl)+" left / "+fmtIn(hr)+" right":fmtIn(hl)+" high"}.   `+(r.dv?`Into opening by corner: ${depthText(r)}; ${fmtIn(r.dout)} past sheathing.`:`Plate ${fmtIn(r.din)} into opening + ${fmtIn(r.dout)} past sheathing = ${fmtIn(r.din+r.dout)} wide${sill?`; sill plate ${fmtIn(r.din+r.dout+S.sx)} wide`:""}.`);
-    if(r.fv){ T(0.4,1.13,l1,8.5,"bold"); T(0.4,1.3,`Flange widths: ${flangeText(r,o)}. Under ${fmtIn(S.two)} wide gets one row of fastener holes.`,8,"bold","left",ORG); }
-    else T(0.4,1.2,l1,r.dv?8.5:9,"bold");
+    const off=excluded(r,o).length?0.24:0;
+    if(off){ doc.setFillColor(...ORG); doc.rect(0.4,0.99,10.2,0.21,"F");
+      T(0.5,1.135,pdfTxt(`PARTIAL RELEASE.  THIS SHEET: ${inclText(r,o).toUpperCase()}.   NOT INCLUDED: ${exclText(r,o).toUpperCase()}.`),8.5,"bold","left",[255,255,255]); }
+    const l1=`Inside ${pos(r.w)?fmtIn(r.w)+" wide":"width not measured"} x ${sl?fmtIn(hl)+" left / "+fmtIn(hr)+" right":fmtIn(hl)+" high"}.   `+(r.dv?`Into opening by corner: ${depthText(r)}; ${fmtIn(r.dout)} past sheathing.`:`Plate ${fmtIn(r.din)} into opening + ${fmtIn(r.dout)} past sheathing = ${fmtIn(r.din+r.dout)} wide${sill?`; sill plate ${fmtIn(r.din+r.dout+S.sx)} wide`:""}.`);
+    if(r.fv){ T(0.4,1.13+off,l1,8.5,"bold"); T(0.4,1.3+off,`Flange widths: ${flangeText(r,o)}. Under ${fmtIn(S.two)} wide gets one row of fastener holes.`,8,"bold","left",ORG); }
+    else T(0.4,1.2+off,l1,r.dv?8.5:9,"bold");
+    return off;
   };
   const drawParts=(o,r,parts,px,pw,top,bottom,maxL)=>{
     const sxl=(pw-0.45)/maxL, rowH=(bottom-top)/Math.max(parts.length, 6);
@@ -1022,29 +1064,34 @@ function drawShop(doc,list){
     const sill=hasSill(r,o), sl=!!r.sloped, [hl,hr]=heights(r);
     const maxL=Math.max(...parts.map(p=>p.shape==="para"?p.Lo+p.s:Math.max(p.L,p.Lo||0)));
     sheet++; if(sheet>1) doc.addPage();
-    header(o,r,false);
+    const off=header(o,r,false), ex=g=>gstate(r,g)!=="make";
+    const split=!!(partsFor(r,o)||[]).find(p=>p.key==="LEFT-PLATE");
     // front view
-    const bx=0.4,by=1.4,bw=3.6,bh=3.0;
+    const bx=0.4,by=1.4+off,bw=3.6,bh=3.0-off;
     doc.setDrawColor(...GRY); doc.setLineWidth(0.01); doc.rect(bx,by,bw,bh);
     T(bx+0.08,by+0.18,"FRONT VIEW FROM OUTSIDE (NTS)",7,"bold","left",MUT);
-    { const FL=0.2, PL=0.07, IH=1.9, H0=Math.max(hl,hr);
-      const IW=Math.min(2.2,Math.max(0.45,r.w/H0))*IH*0.75;
+    { const FL=0.2, PL=0.07, IH=bh-0.38-(sill?0.27:0)-0.62, H0=Math.max(hl,hr);
+      const IW=Math.min(2.2,Math.max(0.45,(pos(r.w)?r.w:H0*0.6)/H0))*IH*0.75;
       const IHl=Math.max(IH*hl/H0,IH*0.35), IHr=Math.max(IH*hr/H0,IH*0.35);
       const ow=IW+2*PL+2*FL, x0=bx+(bw-ow)/2, botY=by+bh-0.38-(sill?PL+FL:0);
       const xi0=x0+FL+PL, k=(IHr-IHl)/IW, tY=x=>botY-IHl-(x-xi0)*k, L=x0, R=x0+ow, pl=x0+FL, pr=R-FL;
-      doc.setDrawColor(...INK); doc.setLineWidth(0.008); doc.setFillColor(...GRY);
-      poly([[L,tY(L)-PL],[R,tY(R)-PL],[R,tY(R)-PL-FL],[L,tY(L)-PL-FL]],"FD");
-      poly([[L,botY],[pl,botY],[pl,tY(pl)],[L,tY(L)]],"FD"); poly([[pr,botY],[R,botY],[R,tY(R)],[pr,tY(pr)]],"FD");
-      doc.setFillColor(...ORG); poly([[pl,tY(pl)],[pr,tY(pr)],[pr,tY(pr)-PL],[pl,tY(pl)-PL]],"FD");
-      poly([[pl,botY],[pl+PL,botY],[pl+PL,tY(pl+PL)],[pl,tY(pl)]],"FD"); poly([[pr-PL,botY],[pr,botY],[pr,tY(pr)],[pr-PL,tY(pr-PL)]],"FD");
-      if(sill){ poly([[pl,botY],[pr,botY],[pr,botY+PL],[pl,botY+PL]],"FD"); doc.setFillColor(...GRY); poly([[L,botY+PL],[R,botY+PL],[R,botY+PL+FL],[L,botY+PL+FL]],"FD"); }
+      doc.setLineWidth(0.008);
+      const gp=(g,pts,fill)=>{ if(ex(g)){ doc.setFillColor(255,255,255); doc.setDrawColor(...MUT); doc.setLineDashPattern([0.03,0.025]); poly(pts,"FD"); doc.setLineDashPattern([]); }
+        else { doc.setFillColor(...fill); doc.setDrawColor(...INK); poly(pts,"FD"); } };
+      gp("head",[[L,tY(L)-PL],[R,tY(R)-PL],[R,tY(R)-PL-FL],[L,tY(L)-PL-FL]],GRY);
+      gp("left",[[L,botY],[pl,botY],[pl,tY(pl)],[L,tY(L)]],GRY); gp("right",[[pr,botY],[R,botY],[R,tY(R)],[pr,tY(pr)]],GRY);
+      gp("head",[[pl,tY(pl)],[pr,tY(pr)],[pr,tY(pr)-PL],[pl,tY(pl)-PL]],ORG);
+      gp("left",[[pl,botY],[pl+PL,botY],[pl+PL,tY(pl+PL)],[pl,tY(pl)]],ORG); gp("right",[[pr-PL,botY],[pr,botY],[pr,tY(pr)],[pr-PL,tY(pr-PL)]],ORG);
+      if(sill){ gp("sill",[[pl,botY],[pr,botY],[pr,botY+PL],[pl,botY+PL]],ORG); gp("sill",[[L,botY+PL],[R,botY+PL],[R,botY+PL+FL],[L,botY+PL+FL]],GRY); }
       else { doc.setLineDashPattern([0.05,0.04]); doc.setDrawColor(...MUT); doc.line(pl,botY,pr,botY); doc.setLineDashPattern([]); }
-      const mk=c=>`${o.id}-${c}`;
-      T(R+0.06,tY(R)-PL-FL/2+0.03,mk("H"),6.5,"bold"); 
-      T(L-0.06,(botY+tY(L))/2,sl?mk("LJ"):mk("J"),6.5,"bold","right"); T(R+0.06,(botY+tY(R))/2,sl?mk("RJ"):mk("J"),6.5,"bold");
-      if(sill) T(R+0.06,botY+PL+FL/2+0.03,mk("S"),6.5,"bold");
+      const sfx=g=>gstate(r,g)==="later"?": LATER":gstate(r,g)==="done"?": DONE":"";
+      const mk=(c,g)=>`${o.id}-${c}${sfx(g)}`, mc=g=>ex(g)?MUT:INK;
+      T(R+0.06,tY(R)-PL-FL/2+0.03,mk("H","head"),6.5,"bold","left",mc("head"));
+      T(L-0.06,(botY+tY(L))/2,mk(split?"LJ":"J","left"),6.5,"bold","right",mc("left")); T(R+0.06,(botY+tY(R))/2,mk(split?"RJ":"J","right"),6.5,"bold","left",mc("right"));
+      if(sill) T(R+0.06,botY+PL+FL/2+0.03,mk("S","sill"),6.5,"bold","left",mc("sill"));
+      if(off) T(bx+0.08,by+0.31,"Dashed outline = not on this sheet",6.5,"bold","left",ORG);
       const cy=(botY+tY((L+R)/2))/2;
-      T((L+R)/2,cy,`${fmtIn(r.w)}`,8,"bold","center"); T((L+R)/2,cy+0.13,"inside width",6.5,"normal","center",MUT);
+      T((L+R)/2,cy,pos(r.w)?fmtIn(r.w):"later",8,"bold","center"); T((L+R)/2,cy+0.13,"inside width",6.5,"normal","center",MUT);
       if(sl){ T(pl+PL+0.05,botY-0.08,fmtIn(hl),8,"bold"); T(pr-PL-0.05,botY-0.08,fmtIn(hr),8,"bold","right"); }
       else T((L+R)/2,cy+0.32,`${fmtIn(hl)} high`,8,"bold","center");
       if(r.dv){ const D=depths(r), bY=botY-(sl?0.24:0.08);
@@ -1072,21 +1119,24 @@ function drawShop(doc,list){
     }
     // notes
     let ny=6.7; T(0.4,ny,"NOTES",7.5,"bold","left",MUT); ny+=0.17;
-    const notes=[`All dimensions in inches${r.at?", field measured "+new Date(r.at).toLocaleDateString():""}. Drawing not to scale; build to the numbers.`,
+    const notes=[];
+    if(off) notes.push(`NOT ON THIS SHEET: ${exclText(r,o)}. Do not make these parts from this drawing.`);
+    notes.push(`All dimensions in inches${r.at?", field measured "+new Date(r.at).toLocaleDateString():""}. Drawing not to scale; build to the numbers.`,
       `Butt joints only. Head${sill?" and sill":""} span full width; sides fit ${sill?"between them":"under the head"}.`,
-      `Weld flange to plate with the back of the flange on the scribe line.`];
+      `Weld flange to plate with the back of the flange on the scribe line.`);
     if(r.dv) notes.push("Depth into the opening varies by corner, so plates taper. Wide end of each plate goes to the deeper corner (see each plate).");
     if(r.fv) notes.push(`Narrow flanges per header. Flanges under ${fmtIn(S.two)} wide get one row of fastener holes; siding holes stay.`);
     parts.filter(p=>p.grind).forEach(p=>notes.push(`${o.id}-${MARK[p.key]}: ${p.grind}.`));
     if(r.notes) notes.push("Field note: "+r.notes);
-    notes.forEach(n=>{ const lines=doc.setFont("helvetica","normal").setFontSize(7).splitTextToSize(pdfTxt(n),3.6); doc.setTextColor(...INK); doc.text(lines,0.4,ny); ny+=0.125*lines.length+0.03; });
-    drawParts(o,r,chunks[0],4.25,6.35,1.5,8.05,maxL);
-    for(let c=1;c<chunks.length;c++){ sheet++; doc.addPage(); header(o,r,true); drawParts(o,r,chunks[c],0.4,10.2,1.5,8.05,maxL); }
+    notes.forEach((n,i)=>{ const bold=off&&i===0; const lines=doc.setFont("helvetica",bold?"bold":"normal").setFontSize(7).splitTextToSize(pdfTxt(n),3.6); doc.setTextColor(...(bold?ORG:INK)); doc.text(lines,0.4,ny); ny+=0.125*lines.length+0.03; });
+    drawParts(o,r,chunks[0],4.25,6.35,1.5+off,8.05,maxL);
+    for(let c=1;c<chunks.length;c++){ sheet++; doc.addPage(); const o2=header(o,r,true); drawParts(o,r,chunks[c],0.4,10.2,1.5+o2,8.05,maxL); }
   });
 }
 async function downloadShop(list,name){
   if(!window.PDFLib){ toast("The PDF tool didn't load. Check your connection and reopen."); return; }
-  if(!list.length){ toast("Nothing ready yet. Enter all four sizes for an opening first."); return; }
+  list=list.filter(x=>(buildParts(x.r,x.o)||[]).length);
+  if(!list.length){ toast("Nothing ready yet. Enter the sizes for an opening first."); return; }
   try{ toast("Building shop drawing…"); const blob=await shopPdf(list); await save(name, blob); }catch(e){ toast("Couldn't build the shop drawing: "+e.message); }
 }
 let shopTimer=null;
@@ -1094,14 +1144,16 @@ function renderShopPreview(o){
   clearTimeout(shopTimer);
   shopTimer=setTimeout(()=>{
     const v=$("#shopview");
-    if(!cur||!complete(draft)){ v.innerHTML='<p class="hint">Enter all four sizes to see the shop drawing.</p>'; return; }
+    if(!cur||!complete(draft,o)){ v.innerHTML='<p class="hint">Enter the sizes to see the shop drawing.</p>'; return; }
+    if(!buildParts(draft,o).length){ v.innerHTML='<p class="hint">Every part is set to Measure later or Done &amp; installed, so there is nothing to draw.</p>'; return; }
     try{ v.innerHTML=shopSvgPages([{o,r:{...draft}}]).map(x=>`<div class="pg">${x}</div>`).join(""); }
     catch(e){ v.innerHTML=`<p class="hint">Couldn't draw the preview: ${String(e.message).replace(/[<>&]/g,"")}</p>`; }
   },120);
 }
 $("#shzoom").onclick=()=>{ const big=!$("#shopview").classList.contains("big"); $("#shopview").classList.toggle("big",big); $("#shzoom").setAttribute("aria-pressed",big); $("#shzoom").textContent=big?"Fit to screen":"Enlarge"; };
 $("#dlpdf").onclick=()=>{ const ids=[...new Set(cutRows().map(x=>x.o.id))]; downloadShop(ids.map(id=>({o:byId[id],r:DATA[id]})),"1663-wooded-acres-trim-shop-drawings.pdf"); };
-$("#shpdf").onclick=()=>{ if(!readDraft()||!complete(draft)){ toast("Enter all four sizes first."); return; } downloadShop([{o:byId[cur],r:{...draft}}],`1663-wooded-acres-trim-${cur}.pdf`); };
+$("#shpdf").onclick=()=>{ if(!readDraft()||!complete(draft,byId[cur])){ toast("Enter the sizes first."); return; }
+  if(!buildParts(draft,byId[cur]).length){ toast("Nothing to make: every part is Done or Measure later."); return; } downloadShop([{o:byId[cur],r:{...draft}}],`1663-wooded-acres-trim-${cur}.pdf`); };
 
 /* ---------- setup ---------- */
 const SET_FIELDS={two:"s_two",t:"s_t",tf:"s_tf",fw:"s_fw",e1:"s_e1",e2:"s_e2",hd:"s_hd",sp:"s_sp",ed:"s_ed",sx:"s_sx",bd:"s_bd",bm:"s_bm",bsp:"s_bsp"};
